@@ -6,14 +6,17 @@ A small native Windows overlay showing how long it has been since your last keyb
 
 Double-click **`Start.cmd`**, or run **`bin\ProHanceVisualizer.exe`** directly after building. Windows 10/11 with .NET Framework 4.x is required (normally already included). Keep the executable wherever you like. Only one instance runs per Windows session.
 
-The overlay starts near the upper-right corner of your primary display. Drag its background to move it. Its progress bar fills toward the reminder threshold, then the timer and status turn amber. Keyboard input, mouse button presses/releases, and vertical or horizontal scrolling reset the timer. Moving the cursor alone leaves it running. The overlay does not take keyboard focus when an alert occurs. Monitoring starts when the app launches; it cannot reconstruct qualifying activity from before launch.
+The overlay starts near the upper-right corner of your primary display. Drag its background to move it. While tracking, its progress bar fills toward the reminder threshold, then the timer and status turn amber. Keyboard input, mouse button presses/releases, and vertical or horizontal scrolling reset the timer. Moving the cursor alone leaves it running. The overlay does not take keyboard focus when an alert occurs. Monitoring begins when you click Start tracking; earlier activity cannot be reconstructed.
+
+The app now opens **stopped**. Click **Start tracking** when you begin work and **Stop tracking** when you finish or take a break. Today's saved totals remain visible. Starting resumes those totals with a fresh two-minute allowance, without counting the stopped interval. Stopping settles and saves the current totals, suspends foreground-app monitoring, and disables automatic inactivity reminders. Start/Stop are also available in the system tray menu. Restarting the app always returns to stopped; it does not automatically resume a previous running session.
 
 ## Settings and controls
 
 - **Settings:** set minutes and seconds (5 seconds to 120 minutes), sound on/off, repeat interval (0 = once; otherwise 10–3,600 seconds), always on top, and opacity.
 - **Test sound:** plays the Windows exclamation sound. Actual audio depends on your Windows volume, sound scheme, and output device.
-- **Pause / Resume:** pause reminders while the live inactivity timer continues. Resuming while already beyond the threshold triggers a new reminder.
-- **Hide:** hide the overlay while monitoring and sound reminders continue. Double-click its system tray icon to bring it back.
+- **Start tracking / Stop tracking:** control all time and software tracking. Productive, tracked, and excluded totals stay frozen while stopped (they still reset at local midnight).
+- **Mute / Unmute:** silence reminders while tracking continues. Unmuting while already beyond the threshold triggers a new reminder.
+- **Hide:** hide the overlay without changing whether tracking is running or stopped. Double-click its system tray icon to bring it back.
 - **System tray menu:** show the overlay, open settings, pause/resume, preview an alert for five seconds, or exit completely. The icon may be in Windows' hidden-icons menu.
 
 Settings and overlay position are saved to `%LOCALAPPDATA%\ProHanceVisualizer\settings.json`. A hidden overlay is shown again on the next launch. Launch at Windows sign-in is not enabled automatically; to enable it yourself, put a shortcut to the executable in your Windows Startup folder.
@@ -26,7 +29,7 @@ For example, five minutes with no qualifying input adds **2 productive minutes**
 
 Totals reset at **local midnight** and are saved in `%LOCALAPPDATA%\ProHanceVisualizer\daily-totals.json` every 15 seconds and on normal exit. Today's totals resume after a restart; time while the app was closed is not tracked. A crash can lose up to 15 seconds of unsaved totals. Tracking begins with the productive-hours version; earlier activity cannot be reconstructed. Historical daily totals are kept in the CSV log described below.
 
-The productive grace period is **fixed at two minutes**, independently of the configurable reminder threshold. Changing when a chime plays does not change your productive-hours calculation. Pause only pauses reminders; tracking continues. Hidden overlays also continue tracking. If monitoring is unavailable, time is not credited. A long gap spanning midnight is split at the day boundary without granting a new two-minute allowance.
+The productive grace period is **fixed at two minutes**, independently of the configurable reminder threshold. Changing when a chime plays does not change your productive-hours calculation. Mute only silences reminders; Stop freezes tracking. Hiding the overlay does not change its running/stopped state. If monitoring is unavailable, time is not credited. A long gap spanning midnight is split at the day boundary without granting a new two-minute allowance.
 
 ## Daily CSV log
 
@@ -48,7 +51,7 @@ If Excel locks the CSV, the overlay shows a save warning and retries on the next
 
 ## Active software
 
-The overlay's **Active software** section shows the process filename for the foreground window, for example `chrome.exe` or `WINWORD.exe`. It checks the foreground app every 250 milliseconds. The window being actively used counts, rather than every running process. App changes do not reset the inactivity timer; keyboard input, clicks, and scrolling still determine the two-minute allowance.
+The overlay's **Active software** section shows the process filename for the foreground window, for example `chrome.exe` or `WINWORD.exe`. While tracking, it checks the foreground app every 250 milliseconds. When stopped, foreground monitoring is suspended. The window being actively used counts, rather than every running process. App changes do not reset the inactivity timer; keyboard input, clicks, and scrolling still determine the two-minute allowance.
 
 **`logs\software-hours.csv`** stores one row per date and application, with `Date`, `Application`, `ProductiveHours`, `TrackedHours`, `ExcludedHours`, and `UpdatedAt`. Hours use the same rule and decimal-hour format as the daily CSV. The app CSV is saved every 15 seconds, on normal exit, and by **Save CSV now**. It resumes from the saved file when the widget restarts and keeps past dates. Do not edit it while the app is running.
 
@@ -74,4 +77,4 @@ $test.ExitCode  # 0 means passed
 
 Close the running app using **tray → Exit** before rebuilding. The build uses the C# compiler shipped with Windows .NET Framework and downloads no packages. Source is in `src\Program.cs`.
 
-The self-test covers productive-time caps, midnight splits, app attribution and app-switching math, software CSV quoting and recovery, unattributed-time reconciliation, restart recovery, persistence, CSV values, historical rows, file-lock retries, malformed-file protection, ignored cursor movement, native input registration/cleanup, reminder behavior, and saved settings. Failure details are written to `self-test-failure.log` in the working directory. Startup errors are also reported in a dialog and, when writable, `startup-error.log` beside the executable.
+The self-test covers start/stop accounting, frozen totals and ignored input while stopped, no backfilling on resume, a fresh allowance after Start, stopped midnight rollover, productive-time caps, app attribution, CSV recovery, persistence, file-lock retries, malformed-file protection, ignored cursor movement, native input registration/cleanup, reminder behavior, and saved settings. Failure details are written to `self-test-failure.log` in the working directory. Startup errors are also reported in a dialog and, when writable, `startup-error.log` beside the executable.

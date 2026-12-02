@@ -76,13 +76,24 @@ namespace ProHanceVisualizer
         public DateTime Day { get; private set; }
         public double ProductiveSeconds { get; private set; }
         public double TrackedSeconds { get; private set; }
+        public bool IsTracking { get; private set; }
         public readonly List<DailyTotals> CompletedDays = new List<DailyTotals>();
         public event Action<DateTime, double, double> Accounted;
         public ActivityState(double now) : this(now, DateTime.Today) { }
-        public ActivityState(double now, DateTime day) { lastActivity = lastAccounted = now; Day = day.Date; }
+        public ActivityState(double now, DateTime day) : this(now, day, true) { }
+        public ActivityState(double now, DateTime day, bool tracking)
+        { lastActivity = lastAccounted = now; Day = day.Date; IsTracking = tracking; }
+        public void SetTracking(bool enabled, double now, DateTime localNow)
+        {
+            Advance(now, localNow);
+            if (enabled == IsTracking) return;
+            IsTracking = enabled;
+            lastActivity = lastAccounted = Math.Max(now, lastAccounted);
+        }
         private void AdvanceCore(double now)
         {
             if (now <= lastAccounted) return;
+            if (!IsTracking) { lastAccounted = now; return; }
             double tracked = now - lastAccounted;
             double productive = Math.Max(0, Math.Min(now, lastActivity + ProductiveGraceSeconds) - lastAccounted);
             TrackedSeconds += tracked;
@@ -121,6 +132,7 @@ namespace ProHanceVisualizer
         { Observe(keyboard, mouseButtons, now, DateTime.Now); }
         public void Observe(bool keyboard, ushort mouseButtons, double now, DateTime localNow)
         {
+            if (!IsTracking) return;
             // Button transitions (all five buttons) and vertical/horizontal wheel.
             // Motion-only packets have no button flags and deliberately do nothing.
             if (keyboard || (mouseButtons & 0x0fff) != 0)
@@ -226,12 +238,14 @@ namespace ProHanceVisualizer
         [DllImport("kernel32.dll", CharSet = CharSet.Auto)] private static extern IntPtr GetModuleHandle(string name);
         private readonly HookProc keyboardProc, mouseProc;
         private IntPtr keyboardHook, mouseHook;
-        private readonly ActivityState state = new ActivityState(Now());
+        private readonly ActivityState state = new ActivityState(Now(), DateTime.Today, false);
         public bool Available { get { return keyboardHook != IntPtr.Zero && mouseHook != IntPtr.Zero; } }
         public ActivityMonitor() { keyboardProc = Keyboard; mouseProc = Mouse; }
         private static double Now() { return Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency; }
         public double Seconds { get { return state.SecondsSince(Now()); } }
         public ActivityState Totals { get { return state; } }
+        public bool IsTracking { get { return state.IsTracking; } }
+        public void SetTracking(bool enabled) { state.SetTracking(enabled, Now(), DateTime.Now); }
         public void UpdateTotals()
         {
             if (Available) state.Advance(Now(), DateTime.Now);
@@ -331,6 +345,8 @@ namespace ProHanceVisualizer
         private readonly ActivityMonitor activity = new ActivityMonitor();
         private readonly NotifyIcon tray;
         private readonly Button pause;
+        private readonly Button startTracking, stopTracking;
+        private readonly ToolStripMenuItem startMenu, stopMenu;
         private bool paused, readingFailed, testing;
         private double idle;
         private DateTime previewUntil;
@@ -358,11 +374,11 @@ namespace ProHanceVisualizer
                 catch { csvSaveFailed = true; }
             }
             catch (Exception e) { MessageBox.Show("Today's saved totals could not be loaded. Starting from zero.\n\n" + e.Message, "ProHance Visualizer"); }
-            software.CurrentApplication = foreground.Read();
+            software.CurrentApplication = "Unavailable";
             activity.Totals.Accounted += software.Add;
             Text = "ProHance Visualizer";
             FormBorderStyle = FormBorderStyle.None;
-            ClientSize = new Size(350, 414);
+            ClientSize = new Size(350, 460);
             BackColor = Theme.Background; ForeColor = Color.White;
             DoubleBuffered = true; ShowInTaskbar = true;
             StartPosition = FormStartPosition.Manual;
@@ -374,17 +390,28 @@ namespace ProHanceVisualizer
                 { Location = saved.Location; break; }
             ApplyAppearance();
 
-            var setup = Theme.Button("Settings", 16, 364, 94);
+            startTracking = Theme.Button("Start tracking", 16, 364, 154);
+            startTracking.BackColor = Color.FromArgb(25, 85, 66);
+            startTracking.Click += delegate { SetTracking(true); };
+            stopTracking = Theme.Button("Stop tracking", 180, 364, 154);
+            stopTracking.BackColor = Color.FromArgb(105, 65, 35);
+            stopTracking.Enabled = false;
+            stopTracking.Click += delegate { SetTracking(false); };
+            var setup = Theme.Button("Settings", 16, 410, 94);
             setup.Click += delegate { OpenSettings(); };
-            pause = Theme.Button("Pause", 120, 364, 94);
+            pause = Theme.Button("Mute", 120, 410, 94);
             pause.Click += delegate { TogglePause(); };
-            var hide = Theme.Button("Hide", 224, 364, 110);
+            var hide = Theme.Button("Hide", 224, 410, 110);
             hide.Click += delegate { Hide(); };
-            Controls.AddRange(new Control[] { setup, pause, hide, activeSoftware });
+            Controls.AddRange(new Control[] { startTracking, stopTracking, setup, pause, hide, activeSoftware });
             var menu = new ContextMenuStrip();
             menu.Items.Add("Show overlay", null, delegate { Show(); });
+            startMenu = new ToolStripMenuItem("Start tracking", null, delegate { SetTracking(true); });
+            stopMenu = new ToolStripMenuItem("Stop tracking", null, delegate { SetTracking(false); });
+            stopMenu.Enabled = false;
+            menu.Items.Add(startMenu); menu.Items.Add(stopMenu);
             menu.Items.Add("Settings...", null, delegate { OpenSettings(); });
-            menu.Items.Add("Pause / resume reminders", null, delegate { TogglePause(); });
+            menu.Items.Add("Mute / unmute reminders", null, delegate { TogglePause(); });
             menu.Items.Add("Preview alert", null, delegate { Preview(); });
             menu.Items.Add("Save CSV now", null, delegate
             {
@@ -434,7 +461,18 @@ namespace ProHanceVisualizer
             try { settings.Save(settingsPath); }
             catch (Exception e) { MessageBox.Show("Could not save settings: " + e.Message, Text); }
         }
-        private void TogglePause() { paused = !paused; pause.Text = paused ? "Resume" : "Pause"; alerts.Reset(); RefreshIdle(); }
+        private void TogglePause() { paused = !paused; pause.Text = paused ? "Unmute" : "Mute"; alerts.Reset(); RefreshIdle(); }
+        private void SetTracking(bool enabled)
+        {
+            if (enabled == activity.IsTracking) return;
+            if (enabled) software.CurrentApplication = foreground.Read();
+            activity.SetTracking(enabled);
+            alerts.Reset(); testing = false;
+            startTracking.Enabled = startMenu.Enabled = !enabled;
+            stopTracking.Enabled = stopMenu.Enabled = enabled;
+            AccessibleDescription = enabled ? "Tracking running" : "Tracking stopped. Totals are frozen.";
+            SaveTotals(); RefreshIdle();
+        }
         private void Preview()
         {
             testing = true; previewUntil = DateTime.UtcNow.AddSeconds(5);
@@ -444,14 +482,15 @@ namespace ProHanceVisualizer
         private void RefreshIdle()
         {
             activity.UpdateTotals();
-            software.CurrentApplication = foreground.Read();
-            if (activeSoftware.Text != software.CurrentApplication) activeSoftware.Text = software.CurrentApplication;
+            if (activity.IsTracking) software.CurrentApplication = foreground.Read();
+            string softwareText = activity.IsTracking ? software.CurrentApplication : "Stopped - click Start tracking";
+            if (activeSoftware.Text != softwareText) activeSoftware.Text = softwareText;
             readingFailed = !activity.Available;
-            idle = activity.Seconds;
+            idle = activity.IsTracking ? activity.Seconds : 0;
             double now = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
             if (now >= nextSave) { SaveTotals(); nextSave = now + 15; }
             if (testing && DateTime.UtcNow >= previewUntil) testing = false;
-            if (!readingFailed && alerts.Update(idle, settings.ThresholdSeconds, settings.RepeatSeconds, paused) && settings.Sound)
+            if (!readingFailed && alerts.Update(idle, settings.ThresholdSeconds, settings.RepeatSeconds, paused || !activity.IsTracking) && settings.Sound)
                 SystemSounds.Exclamation.Play();
             if (readingFailed) alerts.Reset();
             Invalidate();
@@ -496,28 +535,29 @@ namespace ProHanceVisualizer
         {
             base.OnPaint(e);
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
-            bool overdue = !paused && !readingFailed && (testing || idle >= settings.ThresholdSeconds);
-            Color accent = overdue ? Theme.Amber : (paused || readingFailed ? Theme.Muted : Theme.Green);
+            bool running = activity.IsTracking;
+            bool overdue = running && !paused && !readingFailed && (testing || idle >= settings.ThresholdSeconds);
+            Color accent = overdue ? Theme.Amber : (!running || paused || readingFailed ? Theme.Muted : Theme.Green);
             using (var pen = new Pen(Color.FromArgb(54, 69, 89))) g.DrawRectangle(pen, 0, 0, Width-1, Height-1);
             using (var brush = new SolidBrush(accent)) g.FillEllipse(brush, 17, 21, 8, 8);
             DrawText(g, "PROHANCE VISUALIZER", title, Theme.Muted, 33, 14);
-            DrawText(g, testing ? "ALERT PREVIEW" : paused ? "REMINDERS PAUSED" : readingFailed ? "INPUT TIMER UNAVAILABLE" : overdue ? "INACTIVITY REMINDER" : "SINCE LAST INPUT", small, accent, 16, 49);
-            DrawText(g, readingFailed ? "--:--" : IdleClock.Format(idle), large, Color.White, 12, 65);
-            string detail = testing ? "This is how your reminder will look." : paused ? "Timer continues. Sound reminders are paused." : readingFailed ? "Input monitoring is unavailable." : overdue ? "No keys, clicks or scrolling for " + IdleClock.Format(idle) : "Reminder at " + IdleClock.Format(settings.ThresholdSeconds) + " of inactivity";
+            DrawText(g, !running ? "TRACKING STOPPED" : testing ? "ALERT PREVIEW" : paused ? "TRACKING RUNNING / MUTED" : readingFailed ? "INPUT TIMER UNAVAILABLE" : overdue ? "INACTIVITY REMINDER" : "TRACKING RUNNING", small, accent, 16, 49);
+            DrawText(g, !running || readingFailed ? "--:--" : IdleClock.Format(idle), large, Color.White, 12, 65);
+            string detail = !running ? "Totals frozen. Press Start tracking to begin." : testing ? "This is how your reminder will look." : paused ? "Tracking continues. Sound reminders are muted." : readingFailed ? "Input monitoring is unavailable." : overdue ? "No keys, clicks or scrolling for " + IdleClock.Format(idle) : "Reminder at " + IdleClock.Format(settings.ThresholdSeconds) + " of inactivity";
             DrawText(g, detail, small, Theme.Muted, 17, 126);
             using (var track = new SolidBrush(Theme.Surface)) g.FillRectangle(track, 17, 155, 316, 5);
             double progress = readingFailed ? 0 : testing ? 1 : Math.Min(1, idle / settings.ThresholdSeconds);
             using (var fill = new SolidBrush(accent)) g.FillRectangle(fill, 17, 155, (float)(316 * progress), 5);
             using (var card = new SolidBrush(Theme.Surface)) g.FillRectangle(card, 17, 178, 316, 111);
-            bool counting = !readingFailed && idle < ActivityState.ProductiveGraceSeconds;
+            bool counting = running && !readingFailed && idle < ActivityState.ProductiveGraceSeconds;
             DrawText(g, "PRODUCTIVE TODAY", small, Theme.Muted, 27, 187);
             DrawText(g, IdleClock.Hours(activity.Totals.ProductiveSeconds), productiveFont, Theme.Green, 22, 206);
-            DrawText(g, readingFailed ? "Unavailable" : counting ? "Counting" : "Idle excluded", footer, counting ? Theme.Green : Theme.Amber, 250, 193);
+            DrawText(g, !running ? "Stopped" : readingFailed ? "Unavailable" : counting ? "Counting" : "Idle excluded", footer, counting ? Theme.Green : Theme.Amber, 250, 193);
             DrawText(g, "Tracked " + IdleClock.Hours(activity.Totals.TrackedSeconds), small, Theme.Muted, 27, 260);
             DrawText(g, "Excluded " + IdleClock.Hours(activity.Totals.TrackedSeconds - activity.Totals.ProductiveSeconds), small, Theme.Muted, 181, 260);
             using (var card = new SolidBrush(Theme.Surface)) g.FillRectangle(card, 17, 300, 316, 51);
             DrawText(g, "ACTIVE SOFTWARE", footer, Theme.Muted, 27, 305);
-            DrawText(g, totalsSaveFailed ? "TOTALS NOT SAVED - Check folder access" : csvSaveFailed || softwareSaveFailed ? "CSV NOT SAVED - Close Excel / Check access" : "2m grace / Daily reset / CSV autosaved", footer, totalsSaveFailed || csvSaveFailed || softwareSaveFailed ? Theme.Amber : Theme.Muted, 17, 400);
+            DrawText(g, totalsSaveFailed ? "TOTALS NOT SAVED - Check folder access" : csvSaveFailed || softwareSaveFailed ? "CSV NOT SAVED - Close Excel / Check access" : "2m grace / Daily reset / CSV autosaved", footer, totalsSaveFailed || csvSaveFailed || softwareSaveFailed ? Theme.Amber : Theme.Muted, 17, 446);
         }
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
@@ -624,6 +664,45 @@ namespace ProHanceVisualizer
         private static void Assert(bool value, string message) { if (!value) throw new Exception(message); }
         private static void Equal(double actual, double expected, string message)
         { Assert(Math.Abs(actual - expected) < 0.0001, message + ": " + actual + " != " + expected); }
+        private static void TestTrackingControls()
+        {
+            var day = new DateTime(2026, 12, 1);
+            var state = new ActivityState(0, day, false);
+            double softwareTracked = 0, softwareProductive = 0;
+            state.Accounted += delegate(DateTime date, double productive, double tracked)
+            { softwareTracked += tracked; softwareProductive += productive; };
+            state.Advance(600, day.AddSeconds(600));
+            state.Observe(true, 0, 700, day.AddSeconds(700));
+            Equal(state.ProductiveSeconds, 0, "Waiting for Start cannot count input or elapsed time");
+            state.SetTracking(true, 900, day.AddSeconds(900));
+            state.Advance(960, day.AddSeconds(960));
+            Equal(state.ProductiveSeconds, 60, "Start begins counting from zero without backfilling");
+            state.SetTracking(false, 990, day.AddSeconds(990));
+            Equal(state.ProductiveSeconds, 90, "Stop settles time up to the exact stop instant");
+            state.Observe(false, 1, 1200, day.AddSeconds(1200));
+            state.Advance(3600, day.AddHours(1));
+            Equal(state.ProductiveSeconds, 90, "Stopped productive total stays frozen");
+            Equal(state.TrackedSeconds, 90, "Stopped time is not tracked or excluded");
+            Equal(softwareTracked, 90, "Stopped time cannot enter software CSV accounting");
+            state.SetTracking(true, 3600, day.AddHours(1));
+            state.Advance(3720, day.AddSeconds(3720));
+            Equal(state.ProductiveSeconds, 210, "Restart grants a fresh two-minute allowance");
+            state.SetTracking(true, 3720, day.AddSeconds(3720));
+            state.Advance(3780, day.AddSeconds(3780));
+            Equal(state.ProductiveSeconds, 210, "Repeated Start cannot extend the productive allowance");
+            Equal(state.TrackedSeconds, 270, "Only running intervals are tracked");
+            Equal(softwareProductive, state.ProductiveSeconds, "Software and productive accounting stay aligned");
+            state.SetTracking(false, 3780, day.AddSeconds(3780));
+            state.Advance(90000, day.AddDays(1).AddHours(1));
+            Equal(state.ProductiveSeconds, 0, "Daily reset still runs while stopped");
+            Equal(state.TrackedSeconds, 0, "Midnight does not start stopped tracking");
+            CheckTrackingStopped(state);
+            state.SetTracking(true, 90000, day.AddDays(1).AddHours(1));
+            state.Advance(90010, day.AddDays(1).AddHours(1).AddSeconds(10));
+            Equal(state.ProductiveSeconds, 10, "Start after midnight counts only new time");
+        }
+        private static void CheckTrackingStopped(ActivityState state)
+        { Assert(!state.IsTracking && state.CompletedDays.Count == 1, "Stopped status survives daily rollover"); }
         private static void TestCsv()
         {
             var directory = Path.Combine(Path.GetTempPath(), "ProHanceCsv-test-" + Guid.NewGuid().ToString("N"));
@@ -730,6 +809,7 @@ namespace ProHanceVisualizer
             try
             {
                 TestProductivity();
+                TestTrackingControls();
                 TestCsv();
                 SoftwareTrackingTests.Run();
                 var activity = new ActivityState(0);
