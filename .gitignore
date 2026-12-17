@@ -2,3 +2,4 @@ bin/
 *.user
 *.log
 logs/
+dist/

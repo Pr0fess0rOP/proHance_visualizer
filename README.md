@@ -4,7 +4,11 @@ A small native Windows overlay showing how long it has been since your last keyb
 
 ## Start
 
-Double-click **`Start.cmd`**, or run **`bin\ProHanceVisualizer.exe`** directly after building. Windows 10/11 with .NET Framework 4.x is required (normally already included). Keep the executable wherever you like. Only one instance runs per Windows session.
+Double-click **`Start.cmd`**, or run **`bin\ProHanceVisualizer.exe`** directly after building. The launcher builds from source using `build.cmd` if needed; it does not require running a PowerShell script. Windows 10/11 with .NET Framework 4.x is required (normally already included). Keep the executable wherever you like. Only one instance runs per Windows session.
+
+For another computer, send the compiled **`ProHanceVisualizer.exe`** or the portable ZIP, rather than relying on a GitHub source ZIP (which excludes `bin`). Extract the portable ZIP to a writable folder and double-click the executable. It opens stopped; click **Start tracking** to begin. Logs are created in a `logs` folder beside the standalone executable. Your own settings and tracking logs are not included in the portable ZIP.
+
+If an older launcher reports that `build.ps1` is not digitally signed, use the updated `Start.cmd` and `build.cmd`, or run the compiled executable directly. No PowerShell execution-policy changes are required. Organizational application restrictions may still require your IT team's approval to run the executable.
 
 The overlay starts near the upper-right corner of your primary display. Drag its background to move it. While tracking, its progress bar fills toward the reminder threshold, then the timer and status turn amber. Keyboard input, mouse button presses/releases, and vertical or horizontal scrolling reset the timer. Moving the cursor alone leaves it running. The overlay does not take keyboard focus when an alert occurs. Monitoring begins when you click Start tracking; earlier activity cannot be reconstructed.
 
@@ -67,10 +71,10 @@ This is an independent reminder, not an official ProHance integration. It observ
 
 ## Build and verify
 
-From PowerShell in this folder:
+From PowerShell in this folder (or double-click `build.cmd`):
 
 ```powershell
-.\build.ps1
+.\build.cmd
 $test = Start-Process .\bin\ProHanceVisualizer.exe -ArgumentList '--self-test' -Wait -PassThru
 $test.ExitCode  # 0 means passed
 ```
